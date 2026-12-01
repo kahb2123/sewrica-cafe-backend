@@ -50,4 +50,18 @@ const giveawayStorage = new CloudinaryStorage({
   }
 });
 
-module.exports = { cloudinary, storage, giveawayStorage };
+const profileStorage = new CloudinaryStorage({
+  cloudinary,
+  params: async (req) => ({
+    folder: 'sewrica-cafe/staff-profiles',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+    public_id: `staff-${req.user._id}-${Date.now()}-${Math.round(Math.random() * 1E9)}`,
+    transformation: [
+      { width: 512, height: 512, crop: 'limit' },
+      { quality: 'auto' },
+      { fetch_format: 'auto' }
+    ]
+  })
+});
+
+module.exports = { cloudinary, storage, giveawayStorage, profileStorage };

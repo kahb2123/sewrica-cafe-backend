@@ -1,5 +1,5 @@
 const multer = require('multer');
-const { storage } = require('../config/cloudinary'); // Import Cloudinary storage
+const { storage, profileStorage } = require('../config/cloudinary'); // Import Cloudinary storage
 const path = require('path');
 const fs = require('fs');
 
@@ -31,10 +31,16 @@ const upload = multer({
   fileFilter: fileFilter
 });
 
+const profileUpload = multer({
+  storage: profileStorage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter
+});
+
 // Enhanced error handling middleware for single image upload
-const uploadSingleImage = (fieldName = 'image') => {
+const uploadSingleImage = (fieldName = 'image', uploader = upload) => {
   return (req, res, next) => {
-    const singleUpload = upload.single(fieldName);
+    const singleUpload = uploader.single(fieldName);
     
     singleUpload(req, res, function(err) {
       if (err instanceof multer.MulterError) {
@@ -133,5 +139,6 @@ const uploadMultipleImages = (fieldName = 'images', maxCount = 5) => {
 module.exports = {
   upload, // Base multer instance (if needed)
   uploadSingleImage, // Enhanced middleware with error handling
+  uploadSingleProfileImage: (fieldName = 'profilePicture') => uploadSingleImage(fieldName, profileUpload),
   uploadMultipleImages // For multiple image uploads (if needed)
 };

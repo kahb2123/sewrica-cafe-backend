@@ -41,6 +41,7 @@ const registerUser = async (req, res) => {
         email: user.email,
         phone: user.phone,
         role: user.role,
+        profilePicture: user.profilePicture,
         token: generateToken(user._id)
       });
     }
@@ -76,6 +77,7 @@ const loginUser = async (req, res) => {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      profilePicture: user.profilePicture,
       token: generateToken(user._id)
     });
   } catch (error) {
@@ -96,13 +98,95 @@ const getUserProfile = async (req, res) => {
         name: user.name,
         email: user.email,
         phone: user.phone,
-        role: user.role
+        role: user.role,
+        profilePicture: user.profilePicture
       });
     } else {
       res.status(404).json({ message: 'User not found' });
     }
   } catch (error) {
     res.status(500).json({ message: error.message });
+  }
+};
+
+const updateUserProfile = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    if (typeof req.body.name === 'string') {
+      const name = req.body.name.trim();
+      if (!name) {
+        return res.status(400).json({ message: 'Name cannot be empty' });
+      }
+      user.name = name;
+    }
+
+    if (typeof req.body.phone === 'string') {
+      const phone = req.body.phone.trim();
+      if (!phone) {
+        return res.status(400).json({ message: 'Phone cannot be empty' });
+      }
+      user.phone = phone;
+    }
+
+    if (req.file) {
+      user.profilePicture = req.file.path;
+    }
+
+    if (typeof req.body.name !== 'string' && typeof req.body.phone !== 'string' && !req.file) {
+      return res.status(400).json({ message: 'Provide profile details or a profile picture' });
+    }
+
+    await user.save();
+    res.json({
+      success: true,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        role: user.role,
+        profilePicture: user.profilePicture
+      }
+    });
+  } catch (error) {
+    console.error('Update profile error:', error);
+    res.status(500).json({ message: 'Failed to update profile' });
+  }
+};
+
+const changeUserPassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+      return res.status(400).json({ message: 'Current and new passwords are required' });
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({ message: 'New password must be at least 8 characters long' });
+    }
+
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const isCurrentPasswordValid = await bcrypt.compare(currentPassword, user.password);
+    if (!isCurrentPasswordValid) {
+      return res.status(401).json({ message: 'Current password is incorrect' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ message: 'New password must be different from the current password' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    await user.save();
+    res.json({ success: true, message: 'Password changed successfully' });
+  } catch (error) {
+    console.error('Change password error:', error);
+    res.status(500).json({ message: 'Failed to change password' });
   }
 };
 
@@ -153,6 +237,7 @@ const getUserPermissions = (req, res) => {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      profilePicture: user.profilePicture,
       isActive: user.isActive,
     },
     permissions: mergedPermissions,
@@ -375,6 +460,8 @@ module.exports = {
   registerUser,
   loginUser,
   getUserProfile,
+  updateUserProfile,
+  changeUserPassword,
   getUserPermissions,
   getRoleMap,
   updatePageAccess,
