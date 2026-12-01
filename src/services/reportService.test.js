@@ -3,7 +3,67 @@ const assert = require('node:assert/strict');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const Expense = require('../models/Expense');
-const { getUnifiedReport } = require('./reportService');
+const PDFDocument = require('pdfkit');
+const { getUnifiedReport, buildCsv, buildPdf } = require('./reportService');
+
+test('individual staff PDF and CSV exports omit recent orders while retaining report summaries', async () => {
+  const report = {
+    section: 'staff',
+    period: { start: '2026-12-01', end: '2026-12-01', days: 1, timezone: '+03:00' },
+    totals: {},
+    staff: [],
+    daily: [],
+    paymentMethods: [],
+    hourly: [],
+    statusBreakdown: [],
+    orderChannels: [],
+    topItems: [],
+    categories: [],
+    staffDetail: {
+      name: 'Test Staff',
+      role: 'cook',
+      email: 'staff@example.com',
+      phone: '555-0100',
+      summary: { totalOrders: 2, completedOrders: 1, unitsSold: 3, completionRate: 50 },
+      itemsBreakdown: { Tea: 3 },
+      dailyBreakdown: {
+        '2026-12-01': { count: 2, completed: 1, cancelled: 0, avgCookingMinutes: 5 }
+      },
+      orders: [{
+        orderNumber: 'ORDER-MUST-NOT-EXPORT',
+        createdAt: new Date('2026-12-01T10:00:00Z'),
+        status: 'ready',
+        paymentStatus: 'completed',
+        items: [{ name: 'Tea', quantity: 1 }]
+      }]
+    }
+  };
+  const csv = buildCsv(report);
+
+  assert.match(csv, /DAILY PERFORMANCE/);
+  assert.doesNotMatch(csv, /RECENT ORDERS|ORDER-MUST-NOT-EXPORT/);
+
+  class UncompressedPDFDocument extends PDFDocument {
+    constructor(options) {
+      super({ ...options, compress: false });
+    }
+  }
+
+  const document = buildPdf(report, UncompressedPDFDocument);
+  const chunks = [];
+  document.on('data', (chunk) => chunks.push(chunk));
+  await new Promise((resolve, reject) => {
+    document.once('end', resolve);
+    document.once('error', reject);
+  });
+  const pdf = Buffer.concat(chunks).toString('latin1');
+  const pdfText = [...pdf.matchAll(/<([0-9a-f]+)>/gi)]
+    .map(([, text]) => Buffer.from(text, 'hex').toString('latin1'))
+    .join('');
+
+  assert.match(pdfText, /Daily performance/);
+  assert.doesNotMatch(pdfText, /Recent orders|ORDER-MUST-NOT-EXPORT/);
+});
 
 test('menu and staff report totals use paid sales without top-item or staff-attribution limits', async (t) => {
   const originalOrderAggregate = Order.aggregate;

@@ -735,19 +735,6 @@ const buildCsv = (report) => {
           ...(includeRevenue ? [day.totalAmount] : []),
           day.avgCookingMinutes
         ]),
-        [],
-        ['RECENT ORDERS (UP TO 60)'],
-        includeRevenue
-          ? ['Order #', 'Date', 'Status', 'Payment status', 'Amount (ETB)', 'Items']
-          : ['Order #', 'Date', 'Status', 'Payment status', 'Items'],
-        ...(detail.orders || []).map((order) => [
-          order.dailyOrderNumber || order.orderNumber,
-          order.createdAt ? new Date(order.createdAt).toISOString() : '',
-          order.status,
-          order.paymentStatus,
-          ...(includeRevenue ? [order.totalAmount] : []),
-          (order.items || []).map((item) => `${item.name} x ${item.quantity}`).join('; ')
-        ]),
         []
       );
     } else if (wantSales || wantItems || wantStaff) {
@@ -1122,23 +1109,6 @@ const buildPdf = (report, PDFDocument) => {
         { key: 'avgCooking', label: 'Avg cook', width: includeRevenue ? 0.17 : 0.41, align: 'right' }
       ], dailyRows);
 
-      const recentOrders = (detail.orders || []).map((order) => ({
-        orderNumber: order.dailyOrderNumber || order.orderNumber || '—',
-        date: order.createdAt ? new Date(order.createdAt).toLocaleDateString('en-GB') : '—',
-        status: order.status || '—',
-        payment: order.paymentStatus || '—',
-        ...(includeRevenue ? { amount: money(order.totalAmount) } : {}),
-        items: (order.items || []).map((item) => `${item.name} x${item.quantity}`).join(', ') || '—'
-      }));
-      drawSectionTitle('Recent orders', `Most recent ${recentOrders.length} orders in the selected period`);
-      drawTable([
-        { key: 'orderNumber', label: 'Order #', width: 0.16 },
-        { key: 'date', label: 'Date', width: 0.13 },
-        { key: 'status', label: 'Status', width: 0.13 },
-        { key: 'payment', label: 'Payment', width: 0.15 },
-        ...(includeRevenue ? [{ key: 'amount', label: 'Amount', width: 0.18, align: 'right' }] : []),
-        { key: 'items', label: 'Items', width: includeRevenue ? 0.25 : 0.43 }
-      ], recentOrders);
     } else if (report.staff.length) {
       drawSectionTitle('Staff performance', 'Units and revenue are attributed to each staff member; totals may overlap');
       drawTable(
