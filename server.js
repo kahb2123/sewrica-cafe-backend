@@ -218,6 +218,7 @@ const lotteryRoutes = require('./src/routes/lotteryRoutes');
 const giveawayRoutes = require('./src/routes/giveawayRoutes');
 const ingredientRoutes = require('./src/routes/ingredientRoutes');
 const expenseRoutes = require('./src/routes/expenseRoutes');
+const materialRoutes = require('./src/routes/materialRoutes');
 const startWaiterTaskCleanup = require('./src/services/waiterTaskCleanup');
 // Routes
 app.use('/api/auth', authRoutes);
@@ -231,6 +232,8 @@ app.use('/api/lottery', lotteryRoutes);
 app.use('/api/giveaway', giveawayRoutes);
 app.use('/api/ingredients', ingredientRoutes);
 app.use('/api/expenses', expenseRoutes);
+app.use('/api/materials', materialRoutes);
+console.log('✅ Material routes enabled at /api/materials');
 console.log('✅ Expense routes enabled at /api/expenses');
 
 // ========== API ROUTES ==========

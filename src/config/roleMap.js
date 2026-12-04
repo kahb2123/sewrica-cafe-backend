@@ -35,6 +35,10 @@ const PERMISSIONS = {
   INGREDIENTS_MANAGE: 'ingredients:manage',
   EXPENSES_MANAGE: 'expenses:manage',
 
+  MATERIALS_MANAGE: 'materials:manage',
+  MATERIALS_REQUEST: 'materials:request',
+  MATERIALS_VIEW_ALL: 'materials:view_all',
+
   REPORTS_VIEW: 'reports:view',
   REPORTS_EXPORT: 'reports:export',
 
@@ -69,6 +73,7 @@ const rolePermissions = {
     PERMISSIONS.ORDERS_VIEW_ASSIGNED,
     PERMISSIONS.ORDERS_COMPLETE_DELIVERY,
     PERMISSIONS.STAFF_TASKS_VIEW,
+    PERMISSIONS.MATERIALS_REQUEST,
   ],
 
   cook: [
@@ -201,6 +206,14 @@ const PAGE_ACCESS = {
   adminIngredients: {
     read: ['admin', 'supply_chain'],
     write: ['admin', 'supply_chain'],
+  },
+  adminMaterials: {
+    read: ['admin'],
+    write: ['admin'],
+  },
+  staffMaterials: {
+    read: ['delivery', 'admin'],
+    write: ['delivery', 'admin'],
   },
   adminExpenses: {
     read: ['admin'],
