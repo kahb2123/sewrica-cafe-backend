@@ -1077,13 +1077,15 @@ const deductIngredientsForOrder = async (order, user) => {
 
         const orderQty = Number(orderItem.quantity) || 1;
 
+        const recipeYield = Number(recipe.preparationYield) || 1;
+
         for (const recipeItem of recipe.items) {
           const ingredient = await Ingredient.findById(recipeItem.ingredient).session(session);
           if (!ingredient) continue;
 
-          // Convert recipe quantity to the ingredient's stored unit if different
-          // (Simplified: assume same unit; conversion handled at recipe level)
-          const deductQty = Number(recipeItem.quantity) * orderQty;
+          // Convert recipe quantity to per-serving amount, then multiply by order quantity
+          // Default yield = 1 means 1 order consumes the full recipe ingredient quantity
+          const deductQty = (Number(recipeItem.quantity) / recipeYield) * orderQty;
 
           if (Number(ingredient.quantity) < deductQty) {
             // Not enough stock — still record what we can, but don't go negative
