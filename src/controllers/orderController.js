@@ -6,6 +6,10 @@ const Counter = require('../models/Counter');
 const stripe = require('../config/stripe');
 const User = require('../models/User');
 const MenuItem = require('../models/MenuItem');
+const Recipe = require('../models/Recipe');
+const Ingredient = require('../models/Ingredient');
+const StockAdjustment = require('../models/StockAdjustment');
+const FinancialTransaction = require('../models/FinancialTransaction');
 const LotteryService = require('../services/lotteryService');
 const {
   createGuestAccessToken,
@@ -564,6 +568,12 @@ const updateOrderStatus = async (req, res) => {
     }
 
     await order.save();
+
+    // ========== AUTO STOCK DEDUCTION on delivery ==========
+    if (status === 'delivered' && oldStatus !== 'delivered' && !order.stockDeducted) {
+      await deductIngredientsForOrder(order, req.user);
+    }
+
     console.log(`✅ Order ${order.dailyOrderNumber || order.orderNumber} status updated: ${oldStatus} -> ${status}`);
 
     // Populate for response
@@ -1046,6 +1056,99 @@ const refundPayment = async (req, res) => {
   } catch (error) {
     console.error('Refund payment error:', error);
     res.status(500).json({ message: 'Failed to process refund' });
+  }
+};
+
+// ========== STOCK DEDUCTION HELPER ==========
+// Deducts ingredients from inventory when an order is delivered,
+// based on the recipe for each menu item. Runs inside a DB transaction.
+
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+const deductIngredientsForOrder = async (order, user) => {
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      let totalCogs = 0;
+
+      for (const orderItem of order.items) {
+        const recipe = await Recipe.findOne({ menuItem: orderItem.menuItem, isActive: true }).session(session);
+        if (!recipe) continue; // No recipe = no stock deduction
+
+        const orderQty = Number(orderItem.quantity) || 1;
+
+        for (const recipeItem of recipe.items) {
+          const ingredient = await Ingredient.findById(recipeItem.ingredient).session(session);
+          if (!ingredient) continue;
+
+          // Convert recipe quantity to the ingredient's stored unit if different
+          // (Simplified: assume same unit; conversion handled at recipe level)
+          const deductQty = Number(recipeItem.quantity) * orderQty;
+
+          if (Number(ingredient.quantity) < deductQty) {
+            // Not enough stock — still record what we can, but don't go negative
+            const error = new Error(`Insufficient stock for ${ingredient.name}: need ${deductQty}, have ${ingredient.quantity}`);
+            error.statusCode = 400;
+            throw error;
+          }
+
+          const previousQuantity = Number(ingredient.quantity);
+          const newQuantity = previousQuantity - deductQty;
+          const unitCost = Number(ingredient.avgCost) || Number(ingredient.unitPrice) || 0;
+          const totalValue = round2(deductQty * unitCost);
+          totalCogs = round2(totalCogs + totalValue);
+
+          ingredient.quantity = newQuantity;
+          await ingredient.save({ session });
+
+          await StockAdjustment.create([{
+            ingredient: ingredient._id,
+            ingredientName: ingredient.name,
+            unit: ingredient.unit,
+            unitAbbreviation: '',
+            quantity: deductQty,
+            adjustmentType: 'decrease',
+            unitCost,
+            totalValue: round2(totalValue),
+            reason: 'consumption',
+            reasonLabel: 'Order consumption',
+            previousQuantity,
+            newQuantity,
+            date: new Date(),
+            performedBy: user._id,
+            performedByName: user.name || '',
+            notes: `Auto-deducted for order ${order.dailyOrderNumber || order.orderNumber}`,
+            order: order._id,
+            orderNumber: order.dailyOrderNumber || order.orderNumber
+          }], { session });
+
+          await FinancialTransaction.create([{
+            transactionNumber: `FIN-${Date.now()}`,
+            type: 'cogs',
+            category: 'ingredients',
+            description: `COGS: ${recipeItem.ingredientName} for order ${order.dailyOrderNumber || order.orderNumber}`,
+            amount: round2(totalValue),
+            currency: 'ETB',
+            date: new Date(),
+            paymentMethod: 'cash',
+            referenceType: 'order',
+            referenceId: order._id,
+            referenceNumber: order.dailyOrderNumber || order.orderNumber,
+            recordedBy: user._id,
+            recordedByName: user.name || ''
+          }], { session });
+        }
+      }
+
+      order.stockDeducted = true;
+      order.cogsAmount = totalCogs;
+      await order.save({ session });
+    });
+  } catch (error) {
+    console.error('Stock deduction error:', error);
+    // Don't fail the order status update if stock deduction fails
+  } finally {
+    await session.endSession();
   }
 };
 

@@ -1,0 +1,358 @@
+const Recipe = require('../models/Recipe');
+const RecipeVersion = require('../models/RecipeVersion');
+const Ingredient = require('../models/Ingredient');
+const UnitOfMeasure = require('../models/UnitOfMeasure');
+const MenuItem = require('../models/MenuItem');
+
+// @desc    Get all recipes
+// @route   GET /api/recipes
+// @access  Private (admin, supply_chain, cook)
+const getAllRecipes = async (req, res) => {
+  try {
+    const { isActive, menuItem } = req.query;
+    const filter = {};
+    if (isActive !== undefined) filter.isActive = isActive === 'true';
+    if (menuItem) filter.menuItem = menuItem;
+    const recipes = await Recipe.find(filter)
+      .populate('menuItem', 'name price category')
+      .populate('items.ingredient', 'name unit')
+      .populate('items.unit', 'abbreviation')
+      .sort({ menuItemName: 1 });
+    res.json({ success: true, data: recipes });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load recipes' });
+  }
+};
+
+// @desc    Get a single recipe with its latest version
+// @route   GET /api/recipes/:id
+// @access  Private
+const getRecipe = async (req, res) => {
+  try {
+    const recipe = await Recipe.findById(req.params.id)
+      .populate('menuItem', 'name price category')
+      .populate('items.ingredient', 'name unit avgCost')
+      .populate('items.unit', 'abbreviation')
+      .populate('createdBy', 'name')
+      .populate('updatedBy', 'name');
+    if (!recipe) return res.status(404).json({ success: false, message: 'Recipe not found' });
+
+    const latestVersion = await RecipeVersion.findOne({ recipe: recipe._id })
+      .sort({ versionNumber: -1, effectiveDate: -1 })
+      .populate('items.ingredient', 'name unit')
+      .populate('items.unit', 'abbreviation')
+      .populate('changedBy', 'name');
+
+    res.json({ success: true, data: { ...recipe.toObject(), latestVersion } });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load recipe' });
+  }
+};
+
+// @desc    Create a recipe (and its first version)
+// @route   POST /api/recipes
+// @access  Private (admin, supply_chain)
+const createRecipe = async (req, res) => {
+  const { mongoose } = require('mongoose');
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+    const {
+      menuItem, category, prepTime, preparationYield, portionSize,
+      instructions, items, createdByName
+    } = req.body;
+
+    if (!menuItem) {
+      return res.status(400).json({ success: false, message: 'Menu item is required' });
+    }
+    if (!items || !Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ success: false, message: 'Recipe must have at least one ingredient' });
+    }
+
+    const menuItemDoc = await MenuItem.findById(menuItem).session(session);
+    if (!menuItemDoc) {
+      const error = new Error('Menu item not found');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    // Validate and normalize items
+    const normalizedItems = [];
+    let totalRecipeCost = 0;
+    for (const item of items) {
+      const ingredient = await Ingredient.findById(item.ingredient).session(session);
+      if (!ingredient) {
+        const error = new Error(`Ingredient ${item.ingredientName || item.ingredient} not found`);
+        error.statusCode = 404;
+        throw error;
+      }
+      const unit = await UnitOfMeasure.findById(item.unit).session(session);
+      if (!unit) {
+        const error = new Error(`Unit of measure not found`);
+        error.statusCode = 404;
+        throw error;
+      }
+      const quantity = Number(item.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
+      }
+      const unitCost = Number(ingredient.avgCost) || 0;
+      const totalCost = round2(quantity * unitCost);
+      totalRecipeCost = round2(totalRecipeCost + totalCost);
+      normalizedItems.push({
+        ingredient: ingredient._id,
+        ingredientName: item.ingredientName || ingredient.name,
+        unit: unit._id,
+        unitAbbreviation: unit.abbreviation,
+        quantity,
+        notes: item.notes || ''
+      });
+    }
+
+    const sellingPrice = Number(menuItemDoc.price) || 0;
+    const grossProfit = round2(sellingPrice - totalRecipeCost);
+    const foodCostPercent = sellingPrice > 0 ? round2((totalRecipeCost / sellingPrice) * 100) : 0;
+    const grossProfitMarginPercent = sellingPrice > 0 ? round2((grossProfit / sellingPrice) * 100) : 0;
+
+    const recipe = await Recipe.create([{
+      menuItem,
+      menuItemName: menuItemDoc.name,
+      menuItemSellingPrice: sellingPrice,
+      category: category || 'other',
+      prepTime: prepTime || '',
+      preparationYield: Number(preparationYield) || 1,
+      portionSize: portionSize || '1 portion',
+      instructions: instructions || '',
+      items: normalizedItems,
+      isActive: true,
+      currentVersion: 1,
+      createdBy: req.user._id,
+      updatedBy: req.user._id
+    }], { session });
+
+    await RecipeVersion.create([{
+      recipe: recipe[0]._id,
+      versionNumber: 1,
+      effectiveDate: new Date(),
+      menuItemName: menuItemDoc.name,
+      menuItemSellingPrice: sellingPrice,
+      category: category || 'other',
+      prepTime: prepTime || '',
+      preparationYield: Number(preparationYield) || 1,
+      portionSize: portionSize || '1 portion',
+      instructions: instructions || '',
+      items: normalizedItems.map(item => ({
+        ...item,
+        unitCost: Number(ingredientAvgCost(item.ingredient, normalizedItems, ingredient)) || 0,
+        totalCost: 0
+      })),
+      totalRecipeCost,
+      grossProfit,
+      foodCostPercent,
+      grossProfitMarginPercent,
+      changedBy: req.user._id,
+      changedByName: createdByName || (req.user.name || ''),
+      changeReason: 'Initial recipe version'
+    }], { session });
+
+    await session.commitTransaction();
+
+    const savedRecipe = await Recipe.findById(recipe[0]._id)
+      .populate('menuItem', 'name price category')
+      .populate('items.ingredient', 'name unit')
+      .populate('items.unit', 'abbreviation');
+
+    res.status(201).json({ success: true, data: savedRecipe });
+  } catch (error) {
+    await session.abortTransaction();
+    res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to create recipe' });
+  } finally {
+    session.endSession();
+  }
+};
+
+// @desc    Update a recipe (creates a new version)
+// @route   PATCH /api/recipes/:id
+// @access  Private (admin, supply_chain)
+const updateRecipe = async (req, res) => {
+  const { mongoose } = require('mongoose');
+  const session = await mongoose.startSession();
+  try {
+    session.startTransaction();
+    const { category, prepTime, preparationYield, portionSize, instructions, items, changeReason, updatedByName } = req.body;
+
+    const recipe = await Recipe.findById(req.params.id).session(session);
+    if (!recipe) {
+      const error = new Error('Recipe not found');
+      error.statusCode = 404;
+      throw error;
+    }
+
+    const menuItemDoc = await MenuItem.findById(recipe.menuItem).session(session);
+    const sellingPrice = Number(menuItemDoc ? menuItemDoc.price : recipe.menuItemSellingPrice) || 0;
+
+    // Update base recipe fields
+    if (category !== undefined) recipe.category = category;
+    if (prepTime !== undefined) recipe.prepTime = prepTime;
+    if (preparationYield !== undefined) recipe.preparationYield = Number(preparationYield);
+    if (portionSize !== undefined) recipe.portionSize = portionSize;
+    if (instructions !== undefined) recipe.instructions = instructions;
+    recipe.updatedBy = req.user._id;
+
+    let normalizedItems = recipe.items;
+    let totalRecipeCost = 0;
+
+    if (items && Array.isArray(items)) {
+      normalizedItems = [];
+      for (const item of items) {
+        const ingredient = await Ingredient.findById(item.ingredient).session(session);
+        if (!ingredient) {
+          const error = new Error(`Ingredient ${item.ingredientName || item.ingredient} not found`);
+          error.statusCode = 404;
+          throw error;
+        }
+        const unit = await UnitOfMeasure.findById(item.unit).session(session);
+        if (!unit) {
+          const error = new Error('Unit of measure not found');
+          error.statusCode = 404;
+          throw error;
+        }
+        const quantity = Number(item.quantity);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
+        }
+        const unitCost = Number(ingredient.avgCost) || 0;
+        const totalCost = round2(quantity * unitCost);
+        totalRecipeCost = round2(totalRecipeCost + totalCost);
+        normalizedItems.push({
+          _id: item._id || new mongoose.Types.ObjectId(),
+          ingredient: ingredient._id,
+          ingredientName: item.ingredientName || ingredient.name,
+          unit: unit._id,
+          unitAbbreviation: unit.abbreviation,
+          quantity,
+          notes: item.notes || ''
+        });
+      }
+    }
+
+    if (normalizedItems.length) {
+      recipe.items = normalizedItems;
+    }
+
+    const grossProfit = round2(sellingPrice - totalRecipeCost);
+    const foodCostPercent = sellingPrice > 0 ? round2((totalRecipeCost / sellingPrice) * 100) : 0;
+    const grossProfitMarginPercent = sellingPrice > 0 ? round2((grossProfit / sellingPrice) * 100) : 0;
+
+    recipe.currentVersion = (recipe.currentVersion || 1) + 1;
+    await recipe.save({ session });
+
+    // Build version items with unit costs
+    const versionItems = normalizedItems.map(item => {
+      const ing = Ingredient.findById(item.ingredient);
+      return {
+        ingredient: item.ingredient,
+        ingredientName: item.ingredientName,
+        unit: item.unit,
+        unitAbbreviation: item.unitAbbreviation,
+        quantity: item.quantity,
+        unitCost: Number(ing.avgCost) || 0,
+        totalCost: round2(item.quantity * (Number(ing.avgCost) || 0)),
+        notes: item.notes || ''
+      };
+    });
+    // Recompute total cost from version items
+    const versionTotalCost = round2(versionItems.reduce((sum, it) => sum + it.totalCost, 0));
+    const versionGrossProfit = round2(sellingPrice - versionTotalCost);
+    const versionFoodCostPercent = sellingPrice > 0 ? round2((versionTotalCost / sellingPrice) * 100) : 0;
+    const versionGrossProfitMarginPercent = sellingPrice > 0 ? round2((versionGrossProfit / sellingPrice) * 100) : 0;
+
+    await RecipeVersion.create([{
+      recipe: recipe._id,
+      versionNumber: recipe.currentVersion,
+      effectiveDate: new Date(),
+      menuItemName: recipe.menuItemName,
+      menuItemSellingPrice: sellingPrice,
+      category: recipe.category,
+      prepTime: recipe.prepTime,
+      preparationYield: recipe.preparationYield,
+      portionSize: recipe.portionSize,
+      instructions: recipe.instructions,
+      items: versionItems,
+      totalRecipeCost: versionTotalCost,
+      grossProfit: versionGrossProfit,
+      foodCostPercent: versionFoodCostPercent,
+      grossProfitMarginPercent: versionGrossProfitMarginPercent,
+      changedBy: req.user._id,
+      changedByName: updatedByName || (req.user.name || ''),
+      changeReason: changeReason || 'Recipe updated'
+    }], { session });
+
+    await session.commitTransaction();
+
+    const savedRecipe = await Recipe.findById(recipe._id)
+      .populate('menuItem', 'name price category')
+      .populate('items.ingredient', 'name unit')
+      .populate('items.unit', 'abbreviation');
+
+    res.json({ success: true, data: savedRecipe });
+  } catch (error) {
+    await session.abortTransaction();
+    res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to update recipe' });
+  } finally {
+    session.endSession();
+  }
+};
+
+// @desc    Archive/restore a recipe
+// @route   PATCH /api/recipes/:id/archive
+// @access  Private (admin only)
+const toggleRecipeArchive = async (req, res) => {
+  try {
+    const { isActive } = req.body;
+    if (isActive === undefined) {
+      return res.status(400).json({ success: false, message: 'isActive is required' });
+    }
+    const recipe = await Recipe.findByIdAndUpdate(
+      req.params.id,
+      { isActive, updatedBy: req.user._id },
+      { new: true }
+    );
+    if (!recipe) return res.status(404).json({ success: false, message: 'Recipe not found' });
+    res.json({ success: true, data: recipe });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to update recipe' });
+  }
+};
+
+// @desc    Get recipe versions
+// @route   GET /api/recipes/:id/versions
+// @access  Private
+const getRecipeVersions = async (req, res) => {
+  try {
+    const versions = await RecipeVersion.find({ recipe: req.params.id })
+      .sort({ versionNumber: -1 })
+      .populate('items.ingredient', 'name unit')
+      .populate('items.unit', 'abbreviation')
+      .populate('changedBy', 'name');
+    res.json({ success: true, data: versions });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load recipe versions' });
+  }
+};
+
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+function ingredientAvgCost(id, items, fallbackIngredient) {
+  const match = items.find(i => String(i.ingredient) === String(id));
+  return match ? (Number(match.unitCost) || 0) : (Number(fallbackIngredient.avgCost) || 0);
+}
+
+module.exports = {
+  getAllRecipes,
+  getRecipe,
+  createRecipe,
+  updateRecipe,
+  toggleRecipeArchive,
+  getRecipeVersions
+};

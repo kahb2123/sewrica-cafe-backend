@@ -219,6 +219,16 @@ const giveawayRoutes = require('./src/routes/giveawayRoutes');
 const ingredientRoutes = require('./src/routes/ingredientRoutes');
 const expenseRoutes = require('./src/routes/expenseRoutes');
 const materialRoutes = require('./src/routes/materialRoutes');
+const uomRoutes = require('./src/routes/uomRoutes');
+const ingredientCategoryRoutes = require('./src/routes/ingredientCategoryRoutes');
+const supplierRoutes = require('./src/routes/supplierRoutes');
+const recipeRoutes = require('./src/routes/recipeRoutes');
+const purchaseOrderRoutes = require('./src/routes/purchaseOrderRoutes');
+const stockAdjustmentRoutes = require('./src/routes/stockAdjustmentRoutes');
+const wasteRecordRoutes = require('./src/routes/wasteRecordRoutes');
+const financialRoutes = require('./src/routes/financialRoutes');
+const supplierPaymentRoutes = require('./src/routes/supplierPaymentRoutes');
+const taxRoutes = require('./src/routes/taxRoutes');
 const startWaiterTaskCleanup = require('./src/services/waiterTaskCleanup');
 // Routes
 app.use('/api/auth', authRoutes);
@@ -233,8 +243,19 @@ app.use('/api/giveaway', giveawayRoutes);
 app.use('/api/ingredients', ingredientRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/materials', materialRoutes);
+app.use('/api/uom', uomRoutes);
+app.use('/api/ingredient-categories', ingredientCategoryRoutes);
+app.use('/api/suppliers', supplierRoutes);
+app.use('/api/recipes', recipeRoutes);
+app.use('/api/purchase-orders', purchaseOrderRoutes);
+app.use('/api/stock-adjustments', stockAdjustmentRoutes);
+app.use('/api/waste-records', wasteRecordRoutes);
+app.use('/api/financial-transactions', financialRoutes);
+app.use('/api/supplier-payments', supplierPaymentRoutes);
+app.use('/api/tax', taxRoutes);
 console.log('✅ Material routes enabled at /api/materials');
 console.log('✅ Expense routes enabled at /api/expenses');
+console.log('✅ Inventory & financial routes enabled');
 
 // ========== API ROUTES ==========
 

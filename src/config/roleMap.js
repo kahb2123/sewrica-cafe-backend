@@ -44,6 +44,16 @@ const PERMISSIONS = {
 
   PAYMENTS_PROCESS: 'payments:process',
   PAYMENTS_VIEW: 'payments:view',
+
+  RECIPES_MANAGE: 'recipes:manage',
+  PURCHASE_ORDERS_MANAGE: 'purchase_orders:manage',
+  STOCK_ADJUSTMENTS_MANAGE: 'stock_adjustments:manage',
+  WASTE_RECORDS_MANAGE: 'waste_records:manage',
+  FINANCIALS_VIEW: 'financials:view',
+  FINANCIALS_MANAGE: 'financials:manage',
+  TAX_MANAGE: 'tax:manage',
+  SUPPLIERS_MANAGE: 'suppliers:manage',
+  UOM_MANAGE: 'uom:manage'
 };
 
 const rolePermissions = {
@@ -53,6 +63,12 @@ const rolePermissions = {
 
   supply_chain: [
     PERMISSIONS.INGREDIENTS_MANAGE,
+    PERMISSIONS.RECIPES_MANAGE,
+    PERMISSIONS.PURCHASE_ORDERS_MANAGE,
+    PERMISSIONS.STOCK_ADJUSTMENTS_MANAGE,
+    PERMISSIONS.WASTE_RECORDS_MANAGE,
+    PERMISSIONS.SUPPLIERS_MANAGE,
+    PERMISSIONS.UOM_MANAGE
   ],
 
   cashier: [
@@ -217,6 +233,38 @@ const PAGE_ACCESS = {
   },
   adminExpenses: {
     read: ['admin'],
+    write: ['admin'],
+  },
+  adminRecipes: {
+    read: ['admin', 'supply_chain', 'cook'],
+    write: ['admin', 'supply_chain'],
+  },
+  adminPurchaseOrders: {
+    read: ['admin', 'supply_chain'],
+    write: ['admin', 'supply_chain'],
+  },
+  adminStockAdjustments: {
+    read: ['admin', 'supply_chain'],
+    write: ['admin', 'supply_chain'],
+  },
+  adminWasteRecords: {
+    read: ['admin', 'supply_chain', 'cook'],
+    write: ['admin', 'supply_chain', 'cook'],
+  },
+  adminFinancials: {
+    read: ['admin', 'cashier'],
+    write: ['admin'],
+  },
+  adminTax: {
+    read: ['admin'],
+    write: ['admin'],
+  },
+  adminSuppliers: {
+    read: ['admin', 'supply_chain'],
+    write: ['admin'],
+  },
+  adminUom: {
+    read: ['admin', 'supply_chain'],
     write: ['admin'],
   },
   adminUsers: {

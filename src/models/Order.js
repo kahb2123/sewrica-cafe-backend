@@ -238,6 +238,18 @@ const orderSchema = new mongoose.Schema({
     deliveryAssigned: { type: Boolean, default: false },
     orderReady: { type: Boolean, default: false },
     orderDelivered: { type: Boolean, default: false }
+  },
+
+  // Stock deduction tracking — prevents double deduction of ingredients
+  stockDeducted: {
+    type: Boolean,
+    default: false
+  },
+
+  // Cost of goods sold for this order (calculated at deduction time)
+  cogsAmount: {
+    type: Number,
+    default: 0
   }
 
 }, { timestamps: true });
