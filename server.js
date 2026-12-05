@@ -196,13 +196,14 @@ mongoose.connect(MONGODB_URI, {
   useNewUrlParser: true,
   useUnifiedTopology: true,
 })
-  .then(() => {
+  .then(async () => {
     console.log('✅ MongoDB Connected');
     console.log('📊 Database Name:', mongoose.connection.name);
+    await seedDefaultUnitsOfMeasure();
     startWaiterTaskCleanup();
   })
   .catch(err => {
-    console.error('❌ MongoDB Connection Error:', err.message);
+    console.error('❌ MongoDB startup error:', err.message);
     process.exit(1);
   });
 
@@ -230,6 +231,7 @@ const financialRoutes = require('./src/routes/financialRoutes');
 const supplierPaymentRoutes = require('./src/routes/supplierPaymentRoutes');
 const taxRoutes = require('./src/routes/taxRoutes');
 const startWaiterTaskCleanup = require('./src/services/waiterTaskCleanup');
+const seedDefaultUnitsOfMeasure = require('./src/services/seedDefaultUnitsOfMeasure');
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/menu', menuRoutes);
