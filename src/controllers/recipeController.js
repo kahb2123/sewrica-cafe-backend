@@ -212,6 +212,7 @@ const updateRecipe = async (req, res) => {
     recipe.updatedBy = req.user._id;
 
     let normalizedItems = recipe.items;
+    let versionItems = [];
     let totalRecipeCost = 0;
 
     if (items && Array.isArray(items)) {
@@ -249,7 +250,7 @@ const updateRecipe = async (req, res) => {
         const unitCost = Number(ingredient.avgCost) || 0;
         const totalCost = round2(quantity * unitCost);
         totalRecipeCost = round2(totalRecipeCost + totalCost);
-        normalizedItems.push({
+        const normalizedItem = {
           _id: item._id || new mongoose.Types.ObjectId(),
           ingredient: ingredient._id,
           ingredientName: item.ingredientName || ingredient.name,
@@ -257,7 +258,9 @@ const updateRecipe = async (req, res) => {
           unitAbbreviation: unit.abbreviation,
           quantity,
           notes: item.notes || ''
-        });
+        };
+        normalizedItems.push(normalizedItem);
+        versionItems.push({ ...normalizedItem, unitCost, totalCost });
       }
     }
 
@@ -272,22 +275,7 @@ const updateRecipe = async (req, res) => {
     recipe.currentVersion = (recipe.currentVersion || 1) + 1;
     await recipe.save({ session });
 
-    // Build version items with unit costs
-    const versionItems = normalizedItems.map(item => {
-      const ing = Ingredient.findById(item.ingredient);
-      return {
-        ingredient: item.ingredient,
-        ingredientName: item.ingredientName,
-        unit: item.unit,
-        unitAbbreviation: item.unitAbbreviation,
-        quantity: item.quantity,
-        unitCost: Number(ing.avgCost) || 0,
-        totalCost: round2(item.quantity * (Number(ing.avgCost) || 0)),
-        notes: item.notes || ''
-      };
-    });
-    // Recompute total cost from version items
-    const versionTotalCost = round2(versionItems.reduce((sum, it) => sum + it.totalCost, 0));
+    const versionTotalCost = round2(versionItems.reduce((sum, item) => sum + item.totalCost, 0));
     const versionGrossProfit = round2(sellingPrice - versionTotalCost);
     const versionFoodCostPercent = sellingPrice > 0 ? round2((versionTotalCost / sellingPrice) * 100) : 0;
     const versionGrossProfitMarginPercent = sellingPrice > 0 ? round2((versionGrossProfit / sellingPrice) * 100) : 0;
