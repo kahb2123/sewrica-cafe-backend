@@ -469,11 +469,25 @@ router.get('/stats', async (req, res) => {
     const pendingOrders = await Order.countDocuments({ status: 'pending' });
     const totalMenuItems = await MenuItem.countDocuments();
     const totalUsers = await User.countDocuments();
-    
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    const businessTimeZone = 'Africa/Addis_Ababa';
+    const dateParts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: businessTimeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).formatToParts(new Date()).map(part => [part.type, part.value])
+    );
+    const businessDayStart = new Date(Date.UTC(
+      Number(dateParts.year),
+      Number(dateParts.month) - 1,
+      Number(dateParts.day)
+    ) - (3 * 60 * 60 * 1000));
+    const dayInMilliseconds = 24 * 60 * 60 * 1000;
+    const today = businessDayStart;
+    const tomorrow = new Date(today.getTime() + dayInMilliseconds);
+    const sevenDaysAgo = new Date(today.getTime() - (6 * dayInMilliseconds));
     
     const todayOrders = await Order.countDocuments({
       createdAt: { $gte: today, $lt: tomorrow }
@@ -488,6 +502,59 @@ router.get('/stats', async (req, res) => {
       },
       { $group: { _id: null, total: { $sum: '$totalAmount' } } }
     ]);
+    const [dailyTrendResults, orderStatusResults] = await Promise.all([
+      Order.aggregate([
+        { $match: { createdAt: { $gte: sevenDaysAgo, $lt: tomorrow } } },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: '$createdAt',
+                timezone: businessTimeZone
+              }
+            },
+            orders: { $sum: 1 },
+            deliveredRevenue: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$status', 'delivered'] },
+                  { $ifNull: ['$totalAmount', 0] },
+                  0
+                ]
+              }
+            }
+          }
+        },
+        { $sort: { _id: 1 } }
+      ]),
+      Order.aggregate([
+        {
+          $group: {
+            _id: { $ifNull: ['$status', 'unknown'] },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { _id: 1 } }
+      ])
+    ]);
+
+    const dailyTrendByDate = new Map(dailyTrendResults.map(row => [row._id, row]));
+    const dailyTrends = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(sevenDaysAgo.getTime() + (index * dayInMilliseconds));
+      const dateKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: businessTimeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(date);
+      const dayData = dailyTrendByDate.get(dateKey);
+      return {
+        date: dateKey,
+        orders: dayData?.orders || 0,
+        deliveredRevenue: dayData?.deliveredRevenue || 0
+      };
+    });
 
     res.json({
       totalOrders,
@@ -496,7 +563,12 @@ router.get('/stats', async (req, res) => {
       totalMenuItems,
       totalUsers,
       todayOrders,
-      todayRevenue: todayRevenueResult[0]?.total || 0
+      todayRevenue: todayRevenueResult[0]?.total || 0,
+      dailyTrends,
+      orderStatusBreakdown: orderStatusResults.map(row => ({
+        status: row._id,
+        count: row.count
+      }))
     });
   } catch (error) {
     console.error('Stats error:', error);
