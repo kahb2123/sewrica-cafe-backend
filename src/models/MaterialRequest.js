@@ -30,7 +30,7 @@ const materialRequestSchema = new mongoose.Schema({
   },
   orderNumber: {
     type: String,
-    required: true
+    default: ''
   },
   orderId: {
     type: mongoose.Schema.Types.ObjectId,

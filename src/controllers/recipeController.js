@@ -86,9 +86,22 @@ const createRecipe = async (req, res) => {
         error.statusCode = 404;
         throw error;
       }
-      const unit = await UnitOfMeasure.findById(item.unit).session(session);
+      let unit = null;
+      try {
+        unit = await UnitOfMeasure.findById(item.unit).session(session);
+      } catch (e) {
+        // Not a valid ObjectId — try matching by abbreviation or name
+      }
       if (!unit) {
-        const error = new Error(`Unit of measure not found`);
+        unit = await UnitOfMeasure.findOne({
+          $or: [
+            { abbreviation: new RegExp(`^${item.unit}$`, 'i') },
+            { name: new RegExp(`^${item.unit}$`, 'i') }
+          ]
+        }).session(session);
+      }
+      if (!unit) {
+        const error = new Error(`Unit of measure not found: ${item.unit}`);
         error.statusCode = 404;
         throw error;
       }
@@ -211,9 +224,22 @@ const updateRecipe = async (req, res) => {
           error.statusCode = 404;
           throw error;
         }
-        const unit = await UnitOfMeasure.findById(item.unit).session(session);
+        let unit = null;
+        try {
+          unit = await UnitOfMeasure.findById(item.unit).session(session);
+        } catch (e) {
+          // Not a valid ObjectId — try matching by abbreviation or name
+        }
         if (!unit) {
-          const error = new Error('Unit of measure not found');
+          unit = await UnitOfMeasure.findOne({
+            $or: [
+              { abbreviation: new RegExp(`^${item.unit}$`, 'i') },
+              { name: new RegExp(`^${item.unit}$`, 'i') }
+            ]
+          }).session(session);
+        }
+        if (!unit) {
+          const error = new Error(`Unit of measure not found: ${item.unit}`);
           error.statusCode = 404;
           throw error;
         }

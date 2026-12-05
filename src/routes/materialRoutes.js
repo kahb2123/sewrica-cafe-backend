@@ -234,9 +234,6 @@ router.post(
       if (!qty || qty < 1) {
         return res.status(400).json({ success: false, message: 'Quantity must be at least 1' });
       }
-      if (!orderNumber || String(orderNumber).trim() === '') {
-        return res.status(400).json({ success: false, message: 'Order Number is required' });
-      }
 
       const material = await DeliveryMaterial.findById(materialId);
       if (!material) {
@@ -246,10 +243,8 @@ router.post(
         return res.status(400).json({ success: false, message: 'This material is currently disabled' });
       }
 
-      const order = await findOrderByNumber(orderNumber);
-      if (!order) {
-        return res.status(404).json({ success: false, message: 'Order not found. Provide a valid Order Number.' });
-      }
+      const currentStock = Number(material.quantityInStock || 0);
+      const isAutoFulfilled = currentStock >= qty;
 
       const request = await MaterialRequest.create({
         material: material._id,
@@ -258,13 +253,22 @@ router.post(
         customCategory: material.customCategory || '',
         unitPrice: material.price,
         quantity: qty,
-        orderNumber: order.dailyOrderNumber || order.orderNumber,
-        orderId: order._id,
+        orderNumber: orderNumber ? String(orderNumber).trim() : '',
+        orderId: null,
         requestedBy: req.user._id,
         requestedByName: req.user.name,
-        status: 'pending',
+        status: isAutoFulfilled ? 'fulfilled' : 'pending',
+        fulfilledBy: isAutoFulfilled ? req.user._id : null,
+        fulfilledByName: isAutoFulfilled ? req.user.name : '',
+        fulfilledAt: isAutoFulfilled ? new Date() : null,
         notes: notes || '',
       });
+
+      // Auto-decrease stock when request is auto-fulfilled
+      if (isAutoFulfilled) {
+        material.quantityInStock = currentStock - qty;
+        await material.save();
+      }
 
       const populated = await MaterialRequest.findById(request._id)
         .populate('requestedBy', 'name role')
@@ -273,7 +277,7 @@ router.post(
 
       res.status(201).json({
         success: true,
-        message: 'Material request recorded',
+        message: isAutoFulfilled ? 'Material fulfilled - stock decreased' : 'Material request recorded (pending stock)',
         request: populated,
       });
     } catch (error) {
