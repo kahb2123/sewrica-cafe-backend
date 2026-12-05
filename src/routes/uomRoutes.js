@@ -9,7 +9,7 @@ const { requirePagePermission, requireRole } = require('../middleware/roleMiddle
 router.use(protect);
 
 router.get('/', requirePagePermission('adminIngredients', 'read'), getAllUOM);
-router.post('/', requireRole('admin'), requirePagePermission('adminIngredients', 'write'), createUOM);
+router.post('/', requireRole('admin', 'supply_chain'), requirePagePermission('adminIngredients', 'write'), createUOM);
 router.patch('/:id', requireRole('admin'), requirePagePermission('adminIngredients', 'write'), updateUOM);
 router.delete('/:id', requireRole('admin'), requirePagePermission('adminIngredients', 'write'), deleteUOM);
 

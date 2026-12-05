@@ -14,10 +14,11 @@ test('seeds a system UOM for every legacy ingredient unit without overwriting ex
 
   await seedDefaultUnitsOfMeasure();
 
-  const abbreviations = operations.map(operation => operation.updateOne.filter.abbreviation);
+  const abbreviations = operations.map(operation => operation.updateOne.filter.$or[0].abbreviation);
   assert.deepEqual(abbreviations.sort(), ['BOX', 'G', 'KG', 'LITER', 'ML', 'PACK', 'PIECE']);
   for (const operation of operations) {
     assert.ok(operation.updateOne.upsert);
+    assert.ok(operation.updateOne.filter.$or[1].name);
     assert.ok(operation.updateOne.update.$setOnInsert.isSystem);
     assert.ok(operation.updateOne.update.$setOnInsert.isActive);
   }

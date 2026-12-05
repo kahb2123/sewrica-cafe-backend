@@ -13,7 +13,12 @@ const DEFAULT_UNITS = [
 const seedDefaultUnitsOfMeasure = async () => {
   await UnitOfMeasure.bulkWrite(DEFAULT_UNITS.map(unit => ({
     updateOne: {
-      filter: { abbreviation: unit.abbreviation },
+      filter: {
+        $or: [
+          { abbreviation: unit.abbreviation },
+          { name: unit.name }
+        ]
+      },
       update: {
         $setOnInsert: {
           ...unit,
