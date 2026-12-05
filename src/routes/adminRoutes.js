@@ -502,7 +502,7 @@ router.get('/stats', async (req, res) => {
       },
       { $group: { _id: null, total: { $sum: '$totalAmount' } } }
     ]);
-    const [dailyTrendResults, orderStatusResults] = await Promise.all([
+    const [dailyTrendResults, orderStatusResults, topMenuItems] = await Promise.all([
       Order.aggregate([
         { $match: { createdAt: { $gte: sevenDaysAgo, $lt: tomorrow } } },
         {
@@ -536,6 +536,35 @@ router.get('/stats', async (req, res) => {
           }
         },
         { $sort: { _id: 1 } }
+      ]),
+      Order.aggregate([
+        { $match: { status: 'delivered' } },
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: { $ifNull: ['$items.menuItem', '$items.name'] },
+            name: { $first: { $ifNull: ['$items.name', 'Menu item'] } },
+            unitsSold: { $sum: { $ifNull: ['$items.quantity', 0] } },
+            revenue: {
+              $sum: {
+                $multiply: [
+                  { $ifNull: ['$items.price', 0] },
+                  { $ifNull: ['$items.quantity', 0] }
+                ]
+              }
+            }
+          }
+        },
+        { $sort: { revenue: -1, unitsSold: -1 } },
+        { $limit: 6 },
+        {
+          $project: {
+            _id: 0,
+            name: 1,
+            unitsSold: 1,
+            revenue: { $round: ['$revenue', 2] }
+          }
+        }
       ])
     ]);
 
@@ -568,7 +597,8 @@ router.get('/stats', async (req, res) => {
       orderStatusBreakdown: orderStatusResults.map(row => ({
         status: row._id,
         count: row.count
-      }))
+      })),
+      topMenuItems
     });
   } catch (error) {
     console.error('Stats error:', error);
