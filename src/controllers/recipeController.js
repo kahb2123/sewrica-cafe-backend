@@ -78,6 +78,7 @@ const createRecipe = async (req, res) => {
 
     // Validate and normalize items
     const normalizedItems = [];
+    const versionItems = [];
     let totalRecipeCost = 0;
     for (const item of items) {
       const ingredient = await Ingredient.findById(item.ingredient).session(session);
@@ -112,14 +113,16 @@ const createRecipe = async (req, res) => {
       const unitCost = Number(ingredient.avgCost) || 0;
       const totalCost = round2(quantity * unitCost);
       totalRecipeCost = round2(totalRecipeCost + totalCost);
-      normalizedItems.push({
+      const normalizedItem = {
         ingredient: ingredient._id,
         ingredientName: item.ingredientName || ingredient.name,
         unit: unit._id,
         unitAbbreviation: unit.abbreviation,
         quantity,
         notes: item.notes || ''
-      });
+      };
+      normalizedItems.push(normalizedItem);
+      versionItems.push({ ...normalizedItem, unitCost, totalCost });
     }
 
     const sellingPrice = Number(menuItemDoc.price) || 0;
@@ -154,11 +157,7 @@ const createRecipe = async (req, res) => {
       preparationYield: Number(preparationYield) || 1,
       portionSize: portionSize || '1 portion',
       instructions: instructions || '',
-      items: normalizedItems.map(item => ({
-        ...item,
-        unitCost: Number(ingredientAvgCost(item.ingredient, normalizedItems, ingredient)) || 0,
-        totalCost: 0
-      })),
+      items: versionItems,
       totalRecipeCost,
       grossProfit,
       foodCostPercent,
@@ -368,11 +367,6 @@ const getRecipeVersions = async (req, res) => {
 };
 
 const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
-
-function ingredientAvgCost(id, items, fallbackIngredient) {
-  const match = items.find(i => String(i.ingredient) === String(id));
-  return match ? (Number(match.unitCost) || 0) : (Number(fallbackIngredient.avgCost) || 0);
-}
 
 module.exports = {
   getAllRecipes,
