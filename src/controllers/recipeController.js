@@ -16,7 +16,7 @@ const getAllRecipes = async (req, res) => {
     const recipes = await Recipe.find(filter)
       .populate('menuItem', 'name price category')
       .populate('items.ingredient', 'name unit avgCost unitPrice')
-      .populate('items.unit', 'abbreviation')
+      .populate('items.unit', 'name abbreviation type baseUnit conversionFactor')
       .sort({ menuItemName: 1 });
 
     // Attach the latest version (costing) to each recipe
@@ -35,6 +35,7 @@ const getAllRecipes = async (req, res) => {
       const latest = versionByRecipe.get(String(r._id)) || null;
       const sellingPrice = Number(obj.menuItemSellingPrice) || 0;
       const versionItems = latest?.items || [];
+      const costingIssues = [];
       const totalRecipeCost = round2(
         (obj.items || []).reduce((sum, item, index) => {
           const ingredientId = item.ingredient?._id || item.ingredient;
@@ -44,18 +45,31 @@ const getAllRecipes = async (req, res) => {
           const unitCost = getIngredientUnitCost(item.ingredient)
             || Number(versionItem?.unitCost)
             || 0;
-          return sum + round2(Number(item.quantity || 0) * unitCost);
+          const conversionFactor = getUnitConversionFactor(item.ingredient?.unit, item.unit);
+          if (conversionFactor === null) {
+            costingIssues.push(
+              `Cannot convert ${item.unit?.abbreviation || 'recipe unit'} to ${item.ingredient?.unit || 'ingredient unit'} for ${item.ingredient?.name || 'ingredient'}`
+            );
+            return sum;
+          }
+          return sum + round2(Number(item.quantity || 0) * conversionFactor * unitCost);
         }, 0)
       );
-      const grossProfit = round2(sellingPrice - totalRecipeCost);
-      const foodCostPercent = sellingPrice > 0 ? round2((totalRecipeCost / sellingPrice) * 100) : 0;
-      const grossProfitMarginPercent = sellingPrice > 0 ? round2((grossProfit / sellingPrice) * 100) : 0;
+      const costingIsValid = costingIssues.length === 0;
+      const grossProfit = costingIsValid ? round2(sellingPrice - totalRecipeCost) : null;
+      const foodCostPercent = costingIsValid && sellingPrice > 0
+        ? round2((totalRecipeCost / sellingPrice) * 100)
+        : null;
+      const grossProfitMarginPercent = costingIsValid && sellingPrice > 0
+        ? round2((grossProfit / sellingPrice) * 100)
+        : null;
       obj.latestVersion = {
         ...latest,
-        totalRecipeCost,
+        totalRecipeCost: costingIsValid ? totalRecipeCost : null,
         grossProfit,
         foodCostPercent,
-        grossProfitMarginPercent
+        grossProfitMarginPercent,
+        costingIssues
       };
       return obj;
     });
@@ -152,8 +166,14 @@ const createRecipe = async (req, res) => {
       if (!Number.isFinite(quantity) || quantity <= 0) {
         return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
       }
+      const conversionFactor = getUnitConversionFactor(ingredient.unit, unit);
+      if (conversionFactor === null) {
+        const error = new Error(`Unit ${unit.abbreviation} is not compatible with ingredient unit ${ingredient.unit}`);
+        error.statusCode = 400;
+        throw error;
+      }
       const unitCost = getIngredientUnitCost(ingredient);
-      const totalCost = round2(quantity * unitCost);
+      const totalCost = round2(quantity * conversionFactor * unitCost);
       totalRecipeCost = round2(totalRecipeCost + totalCost);
       const normalizedItem = {
         ingredient: ingredient._id,
@@ -289,8 +309,14 @@ const updateRecipe = async (req, res) => {
         if (!Number.isFinite(quantity) || quantity <= 0) {
           return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
         }
+        const conversionFactor = getUnitConversionFactor(ingredient.unit, unit);
+        if (conversionFactor === null) {
+          const error = new Error(`Unit ${unit.abbreviation} is not compatible with ingredient unit ${ingredient.unit}`);
+          error.statusCode = 400;
+          throw error;
+        }
         const unitCost = getIngredientUnitCost(ingredient);
-        const totalCost = round2(quantity * unitCost);
+        const totalCost = round2(quantity * conversionFactor * unitCost);
         totalRecipeCost = round2(totalRecipeCost + totalCost);
         const normalizedItem = {
           _id: item._id || new mongoose.Types.ObjectId(),
@@ -307,8 +333,15 @@ const updateRecipe = async (req, res) => {
     } else {
       for (const item of recipe.items) {
         const ingredient = await Ingredient.findById(item.ingredient).session(session);
+        const unit = await UnitOfMeasure.findById(item.unit).session(session);
+        const conversionFactor = getUnitConversionFactor(ingredient?.unit, unit);
+        if (conversionFactor === null) {
+          const error = new Error(`Unit ${unit?.abbreviation || item.unitAbbreviation} is not compatible with ingredient unit ${ingredient?.unit}`);
+          error.statusCode = 400;
+          throw error;
+        }
         const unitCost = getIngredientUnitCost(ingredient);
-        const totalCost = round2(item.quantity * unitCost);
+        const totalCost = round2(item.quantity * conversionFactor * unitCost);
         totalRecipeCost = round2(totalRecipeCost + totalCost);
         versionItems.push({ ...item.toObject(), unitCost, totalCost });
       }
@@ -408,6 +441,53 @@ const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
 const getIngredientUnitCost = (ingredient) => (
   Number(ingredient?.avgCost) || Number(ingredient?.unitPrice) || 0
 );
+
+const UNIT_ALIASES = {
+  piece: ['piece', 'pieces', 'pc', 'pcs', 'each', 'ea'],
+  kg: ['kg', 'kgs', 'kilogram', 'kilograms'],
+  g: ['g', 'gram', 'grams'],
+  liter: ['l', 'liter', 'liters', 'litre', 'litres'],
+  ml: ['ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres'],
+  pack: ['pack', 'packs'],
+  box: ['box', 'boxes']
+};
+const INGREDIENT_UNIT_DETAILS = {
+  piece: { type: 'count', baseUnit: 'piece', conversionFactor: 1 },
+  kg: { type: 'weight', baseUnit: 'g', conversionFactor: 1000 },
+  g: { type: 'weight', baseUnit: 'g', conversionFactor: 1 },
+  liter: { type: 'volume', baseUnit: 'ml', conversionFactor: 1000 },
+  ml: { type: 'volume', baseUnit: 'ml', conversionFactor: 1 },
+  pack: { type: 'count', baseUnit: 'piece', conversionFactor: 1 },
+  box: { type: 'count', baseUnit: 'piece', conversionFactor: 1 }
+};
+
+const getCanonicalUnit = (value) => {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  return Object.entries(UNIT_ALIASES)
+    .find(([, aliases]) => aliases.includes(normalized))?.[0] || null;
+};
+
+const getUnitConversionFactor = (ingredientUnit, recipeUnit) => {
+  const ingredientUnitKey = getCanonicalUnit(ingredientUnit);
+  const ingredientDetails = INGREDIENT_UNIT_DETAILS[ingredientUnitKey];
+  if (!ingredientDetails || !recipeUnit) return null;
+
+  const recipeUnitKey = getCanonicalUnit(recipeUnit.abbreviation)
+    || getCanonicalUnit(recipeUnit.name);
+  if (
+    (['pack', 'box'].includes(ingredientUnitKey) || ['pack', 'box'].includes(recipeUnitKey))
+    && ingredientUnitKey !== recipeUnitKey
+  ) {
+    return null;
+  }
+  if (ingredientDetails.type !== recipeUnit.type || ingredientDetails.baseUnit !== recipeUnit.baseUnit) {
+    return null;
+  }
+
+  const recipeFactor = Number(recipeUnit.conversionFactor);
+  if (!Number.isFinite(recipeFactor) || recipeFactor <= 0) return null;
+  return recipeFactor / ingredientDetails.conversionFactor;
+};
 
 module.exports = {
   getAllRecipes,

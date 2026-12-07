@@ -38,7 +38,7 @@ const recipeVersionItemSchema = new mongoose.Schema({
     required: true,
     min: 0,
     default: 0,
-    description: 'quantity * unitCost in base currency (ETB)'
+    description: 'Converted recipe quantity multiplied by ingredient unit cost (ETB)'
   },
   notes: {
     type: String,

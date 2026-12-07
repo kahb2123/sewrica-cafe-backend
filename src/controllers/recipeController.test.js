@@ -36,7 +36,7 @@ const createResponse = () => ({
   }
 });
 
-test('recipe list costing uses current ingredient prices instead of stale zero snapshots', async (t) => {
+test('recipe list costing converts milliliters and grams into ingredient pricing units', async (t) => {
   const originals = {
     recipeFind: Recipe.find,
     versionAggregate: RecipeVersion.aggregate
@@ -50,10 +50,18 @@ test('recipe list costing uses current ingredient prices instead of stale zero s
     _id: 'recipe-1',
     toObject: () => ({
       _id: 'recipe-1',
-      menuItemSellingPrice: 100,
+      menuItemSellingPrice: 1000,
       items: [
-        { quantity: 2, ingredient: { _id: 'ingredient-1', avgCost: 0, unitPrice: 3 } },
-        { quantity: 1, ingredient: { _id: 'ingredient-2', avgCost: 4, unitPrice: 5 } }
+          {
+            quantity: 10,
+            ingredient: { _id: 'ingredient-1', unit: 'liter', avgCost: 0, unitPrice: 3000 },
+            unit: { name: 'Milliliter', abbreviation: 'ML', type: 'volume', baseUnit: 'ml', conversionFactor: 1 }
+          },
+          {
+            quantity: 500,
+            ingredient: { _id: 'ingredient-2', unit: 'kg', avgCost: 400, unitPrice: 500 },
+            unit: { name: 'Gram', abbreviation: 'G', type: 'weight', baseUnit: 'g', conversionFactor: 1 }
+          }
       ]
     })
   };
@@ -75,9 +83,9 @@ test('recipe list costing uses current ingredient prices instead of stale zero s
   await getAllRecipes({ query: {} }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.data[0].latestVersion.totalRecipeCost, 10);
-  assert.equal(res.body.data[0].latestVersion.foodCostPercent, 10);
-  assert.equal(res.body.data[0].latestVersion.grossProfitMarginPercent, 90);
+  assert.equal(res.body.data[0].latestVersion.totalRecipeCost, 230);
+  assert.equal(res.body.data[0].latestVersion.foodCostPercent, 23);
+  assert.equal(res.body.data[0].latestVersion.grossProfitMarginPercent, 77);
 });
 
 test('creates a recipe and records each ingredient cost in its initial version', async (t) => {
@@ -109,8 +117,15 @@ test('creates a recipe and records each ingredient cost in its initial version',
     endSession() {}
   };
   const menuItem = { _id: 'menu-1', name: 'Test dish', price: 100 };
-  const ingredient = { _id: 'ingredient-1', name: 'Flour', avgCost: 0, unitPrice: 2.5 };
-  const unit = { _id: 'unit-1', abbreviation: 'KG' };
+  const ingredient = { _id: 'ingredient-1', name: 'Oil', unit: 'liter', avgCost: 0, unitPrice: 702.024 };
+  const unit = {
+    _id: 'unit-1',
+    name: 'Milliliter',
+    abbreviation: 'ML',
+    type: 'volume',
+    baseUnit: 'ml',
+    conversionFactor: 1
+  };
   const recipe = { _id: 'recipe-1' };
   const savedRecipe = { _id: recipe._id, menuItem };
 
@@ -133,7 +148,7 @@ test('creates a recipe and records each ingredient cost in its initial version',
         ingredient: ingredient._id,
         ingredientName: ingredient.name,
         unit: unit._id,
-        quantity: 2
+        quantity: 10
       }]
     },
     user: { _id: 'user-1', name: 'Test admin' }
@@ -141,9 +156,9 @@ test('creates a recipe and records each ingredient cost in its initial version',
 
   assert.equal(res.statusCode, 201);
   assert.equal(transactionCommitted, true);
-  assert.equal(versionDocument.items[0].unitCost, 2.5);
-  assert.equal(versionDocument.items[0].totalCost, 5);
-  assert.equal(versionDocument.totalRecipeCost, 5);
+  assert.equal(versionDocument.items[0].unitCost, 702.024);
+  assert.equal(versionDocument.items[0].totalCost, 7.02);
+  assert.equal(versionDocument.totalRecipeCost, 7.02);
 });
 
 test('updates a recipe and records each ingredient cost in its new version', async (t) => {
@@ -174,8 +189,15 @@ test('updates a recipe and records each ingredient cost in its new version', asy
     endSession() {}
   };
   const menuItem = { _id: 'menu-1', name: 'Test dish', price: 100 };
-  const ingredient = { _id: 'ingredient-1', name: 'Flour', avgCost: 2.5 };
-  const unit = { _id: 'unit-1', abbreviation: 'KG' };
+  const ingredient = { _id: 'ingredient-1', name: 'Flour', unit: 'kg', avgCost: 2.5 };
+  const unit = {
+    _id: 'unit-1',
+    name: 'Kilogram',
+    abbreviation: 'KG',
+    type: 'weight',
+    baseUnit: 'g',
+    conversionFactor: 1000
+  };
   const recipe = {
     _id: 'recipe-1',
     menuItem: menuItem._id,
