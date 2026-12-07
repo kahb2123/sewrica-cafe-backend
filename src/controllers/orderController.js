@@ -408,6 +408,15 @@ const updateOrderStatus = async (req, res) => {
       return res.status(400).json({ message: 'Invalid status' });
     }
 
+    if (status === 'cancelled') {
+      if (req.user.role !== 'admin') {
+        return res.status(403).json({ message: 'Only an admin can cancel an order' });
+      }
+      if (typeof notes !== 'string' || !notes.trim()) {
+        return res.status(400).json({ message: 'A cancellation reason is required' });
+      }
+    }
+
     // Find order
     const order = await Order.findById(id);
     if (!order) {

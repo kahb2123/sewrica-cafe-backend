@@ -9,6 +9,7 @@ const { protect } = require('../middleware/authMiddleware');
 const {
   requireRole,
   requirePermission,
+  requirePagePermission,
 } = require('../middleware/roleMiddleware');
 const { PERMISSIONS } = require('../config/roleMap');
 const mongoose = require('mongoose');
@@ -50,11 +51,11 @@ router.get(
     try {
       const { active, category, search } = req.query;
       const query = {};
-      if (req.user.role === 'delivery') {
-        query.isActive = true;
-      }
       if (active !== undefined) {
         query.isActive = active === 'true';
+      }
+      if (req.user.role !== 'admin') {
+        query.isActive = true;
       }
       if (category) {
         query.category = category;
@@ -336,10 +337,10 @@ router.get(
 
 // @desc    Get all material requests (admin)
 // @route   GET /api/materials/requests/all
-// @access  Admin only
+// @access  Admin and cashier report readers
 router.get(
   '/requests/all',
-  requirePermission(PERMISSIONS.MATERIALS_VIEW_ALL),
+  requirePagePermission('adminMaterials', 'read'),
   async (req, res) => {
     try {
       const {
@@ -367,7 +368,7 @@ router.get(
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(limitNum)
-          .populate('requestedBy', 'name role email')
+          .populate('requestedBy', req.user.role === 'admin' ? 'name role email' : 'name role')
           .populate('fulfilledBy', 'name role')
           .populate('material', 'name category')
           .lean(),
@@ -517,10 +518,10 @@ router.patch(
 
 // @desc    Get material usage report
 // @route   GET /api/materials/reports/usage
-// @access  Admin only
+// @access  Admin and cashier report readers
 router.get(
   '/reports/usage',
-  requirePermission(PERMISSIONS.MATERIALS_VIEW_ALL),
+  requirePagePermission('adminReports', 'read'),
   async (req, res) => {
     try {
       const { start, end, staffId, orderNumber, materialId } = req.query;
@@ -539,7 +540,7 @@ router.get(
 
       const requests = await MaterialRequest.find(match)
         .sort({ createdAt: -1 })
-        .populate('requestedBy', 'name role email phone')
+        .populate('requestedBy', req.user.role === 'admin' ? 'name role email phone' : 'name role')
         .populate('material', 'name category price')
         .populate('orderId', 'orderNumber dailyOrderNumber status paymentStatus')
         .lean();

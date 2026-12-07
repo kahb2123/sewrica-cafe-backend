@@ -6,14 +6,20 @@ const Order = require('../models/Order');
 const User = require('../models/User');
 const PDFDocument = require('pdfkit');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
+const { requirePagePermission } = require('../middleware/roleMiddleware');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { getUnifiedReport, buildCsv, buildPdf } = require('../services/reportService');
 
 
-// Protect all admin routes - only admins can access
+// Protect admin routes; read-only reports are available to roles with report access.
 router.use(protect);
-router.use(adminOnly);
+router.use((req, res, next) => {
+  if (req.method === 'GET' && req.path.startsWith('/reports/')) {
+    return requirePagePermission('adminReports', 'read')(req, res, next);
+  }
+  return adminOnly(req, res, next);
+});
 
 // ========== STAFF MANAGEMENT ==========
 

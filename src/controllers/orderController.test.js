@@ -78,6 +78,70 @@ test('only admins may confirm payment from the kitchen display', async (t) => {
   assert.equal(res.body.message, 'Only an admin can confirm payment from the kitchen display');
 });
 
+test('only admins may cancel orders through staff status updates', async (t) => {
+  const originalFindById = Order.findById;
+  t.after(() => { Order.findById = originalFindById; });
+  Order.findById = async () => {
+    throw new Error('Order lookup should not occur');
+  };
+
+  const res = createResponse();
+  await updateOrderStatus({
+    params: { id: 'order-id' },
+    body: { status: 'cancelled', notes: 'Out of stock' },
+    user: { _id: 'cook-id', role: 'cook' },
+    app: { get: () => null }
+  }, res);
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.message, 'Only an admin can cancel an order');
+});
+
+test('admin cancellations require a reason', async (t) => {
+  const originalFindById = Order.findById;
+  t.after(() => { Order.findById = originalFindById; });
+  Order.findById = async () => {
+    throw new Error('Order lookup should not occur');
+  };
+
+  const res = createResponse();
+  await updateOrderStatus({
+    params: { id: 'order-id' },
+    body: { status: 'cancelled', notes: '  ' },
+    user: { _id: 'admin-id', role: 'admin' },
+    app: { get: () => null }
+  }, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.message, 'A cancellation reason is required');
+});
+
+test('admin cancellations save the supplied reason to status history', async (t) => {
+  const originalFindById = Order.findById;
+  const order = {
+    _id: 'order-id',
+    status: 'cooking',
+    paymentStatus: 'pending',
+    statusHistory: [],
+    save: async () => {},
+    populate: async () => order
+  };
+  t.after(() => { Order.findById = originalFindById; });
+  Order.findById = async () => order;
+
+  const res = createResponse();
+  await updateOrderStatus({
+    params: { id: order._id },
+    body: { status: 'cancelled', notes: 'Item unavailable' },
+    user: { _id: 'admin-id', name: 'Admin', role: 'admin' },
+    app: { get: () => null }
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(order.status, 'cancelled');
+  assert.match(order.statusHistory[0].notes, /Item unavailable/);
+});
+
 test('kitchen completion does not overwrite a refunded payment', async (t) => {
   const originalFindById = Order.findById;
   const order = {

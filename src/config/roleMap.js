@@ -224,7 +224,7 @@ const PAGE_ACCESS = {
     write: ['admin', 'supply_chain'],
   },
   adminMaterials: {
-    read: ['admin'],
+    read: ['admin', 'cashier'],
     write: ['admin'],
   },
   staffMaterials: {
