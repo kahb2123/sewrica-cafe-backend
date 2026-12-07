@@ -340,7 +340,7 @@ router.get(
 // @access  Admin and cashier report readers
 router.get(
   '/requests/all',
-  requirePagePermission('adminMaterials', 'read'),
+  requireRole('admin', 'cashier'),
   async (req, res) => {
     try {
       const {
