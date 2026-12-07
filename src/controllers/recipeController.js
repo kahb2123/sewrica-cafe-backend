@@ -15,7 +15,7 @@ const getAllRecipes = async (req, res) => {
     if (menuItem) filter.menuItem = menuItem;
     const recipes = await Recipe.find(filter)
       .populate('menuItem', 'name price category')
-      .populate('items.ingredient', 'name unit avgCost')
+      .populate('items.ingredient', 'name unit avgCost unitPrice')
       .populate('items.unit', 'abbreviation')
       .sort({ menuItemName: 1 });
 
@@ -34,15 +34,19 @@ const getAllRecipes = async (req, res) => {
       const obj = r.toObject();
       const latest = versionByRecipe.get(String(r._id)) || null;
       const sellingPrice = Number(obj.menuItemSellingPrice) || 0;
-      let totalRecipeCost = latest ? Number(latest.totalRecipeCost || 0) : 0;
-      if (!latest) {
-        totalRecipeCost = round2(
-          (obj.items || []).reduce((sum, item) => {
-            const unitCost = Number((item.ingredient && item.ingredient.avgCost) || 0);
-            return sum + round2(Number(item.quantity || 0) * unitCost);
-          }, 0)
-        );
-      }
+      const versionItems = latest?.items || [];
+      const totalRecipeCost = round2(
+        (obj.items || []).reduce((sum, item, index) => {
+          const ingredientId = item.ingredient?._id || item.ingredient;
+          const versionItem = versionItems.find(
+            (entry) => String(entry.ingredient) === String(ingredientId)
+          ) || versionItems[index];
+          const unitCost = getIngredientUnitCost(item.ingredient)
+            || Number(versionItem?.unitCost)
+            || 0;
+          return sum + round2(Number(item.quantity || 0) * unitCost);
+        }, 0)
+      );
       const grossProfit = round2(sellingPrice - totalRecipeCost);
       const foodCostPercent = sellingPrice > 0 ? round2((totalRecipeCost / sellingPrice) * 100) : 0;
       const grossProfitMarginPercent = sellingPrice > 0 ? round2((grossProfit / sellingPrice) * 100) : 0;
@@ -57,6 +61,7 @@ const getAllRecipes = async (req, res) => {
     });
     res.json({ success: true, data });
   } catch (error) {
+    console.error('Get recipes error:', error);
     res.status(500).json({ success: false, message: 'Failed to load recipes' });
   }
 };
@@ -147,7 +152,7 @@ const createRecipe = async (req, res) => {
       if (!Number.isFinite(quantity) || quantity <= 0) {
         return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
       }
-      const unitCost = Number(ingredient.avgCost) || 0;
+      const unitCost = getIngredientUnitCost(ingredient);
       const totalCost = round2(quantity * unitCost);
       totalRecipeCost = round2(totalRecipeCost + totalCost);
       const normalizedItem = {
@@ -284,7 +289,7 @@ const updateRecipe = async (req, res) => {
         if (!Number.isFinite(quantity) || quantity <= 0) {
           return res.status(400).json({ success: false, message: `Invalid quantity for ${item.ingredientName || ingredient.name}` });
         }
-        const unitCost = Number(ingredient.avgCost) || 0;
+        const unitCost = getIngredientUnitCost(ingredient);
         const totalCost = round2(quantity * unitCost);
         totalRecipeCost = round2(totalRecipeCost + totalCost);
         const normalizedItem = {
@@ -302,7 +307,7 @@ const updateRecipe = async (req, res) => {
     } else {
       for (const item of recipe.items) {
         const ingredient = await Ingredient.findById(item.ingredient).session(session);
-        const unitCost = Number(ingredient ? ingredient.avgCost : 0) || 0;
+        const unitCost = getIngredientUnitCost(ingredient);
         const totalCost = round2(item.quantity * unitCost);
         totalRecipeCost = round2(totalRecipeCost + totalCost);
         versionItems.push({ ...item.toObject(), unitCost, totalCost });
@@ -400,6 +405,9 @@ const getRecipeVersions = async (req, res) => {
 };
 
 const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+const getIngredientUnitCost = (ingredient) => (
+  Number(ingredient?.avgCost) || Number(ingredient?.unitPrice) || 0
+);
 
 module.exports = {
   getAllRecipes,

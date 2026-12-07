@@ -97,6 +97,7 @@ router.post('/', requirePagePermission('adminIngredients', 'write'), async (req,
       unit,
       quantity: Number(quantity),
       unitPrice: Number(unitPrice),
+      avgCost: Number(unitPrice),
       reorderLevel: Number(reorderLevel),
       supplier,
       purchases: Number(quantity) > 0 ? [{

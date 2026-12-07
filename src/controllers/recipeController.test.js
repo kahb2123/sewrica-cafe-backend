@@ -6,7 +6,7 @@ const RecipeVersion = require('../models/RecipeVersion');
 const Ingredient = require('../models/Ingredient');
 const UnitOfMeasure = require('../models/UnitOfMeasure');
 const MenuItem = require('../models/MenuItem');
-const { createRecipe, updateRecipe } = require('./recipeController');
+const { getAllRecipes, createRecipe, updateRecipe } = require('./recipeController');
 
 const createQuery = (result) => {
   const query = {
@@ -34,6 +34,50 @@ const createResponse = () => ({
     this.body = body;
     return this;
   }
+});
+
+test('recipe list costing uses current ingredient prices instead of stale zero snapshots', async (t) => {
+  const originals = {
+    recipeFind: Recipe.find,
+    versionAggregate: RecipeVersion.aggregate
+  };
+  t.after(() => {
+    Recipe.find = originals.recipeFind;
+    RecipeVersion.aggregate = originals.versionAggregate;
+  });
+
+  const recipe = {
+    _id: 'recipe-1',
+    toObject: () => ({
+      _id: 'recipe-1',
+      menuItemSellingPrice: 100,
+      items: [
+        { quantity: 2, ingredient: { _id: 'ingredient-1', avgCost: 0, unitPrice: 3 } },
+        { quantity: 1, ingredient: { _id: 'ingredient-2', avgCost: 4, unitPrice: 5 } }
+      ]
+    })
+  };
+  const query = createQuery([recipe]);
+  query.sort = () => query;
+  Recipe.find = () => query;
+  RecipeVersion.aggregate = async () => [{
+    _id: 'recipe-1',
+    doc: {
+      totalRecipeCost: 0,
+      items: [
+        { ingredient: 'ingredient-1', unitCost: 2 },
+        { ingredient: 'ingredient-2', unitCost: 1 }
+      ]
+    }
+  }];
+
+  const res = createResponse();
+  await getAllRecipes({ query: {} }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.data[0].latestVersion.totalRecipeCost, 10);
+  assert.equal(res.body.data[0].latestVersion.foodCostPercent, 10);
+  assert.equal(res.body.data[0].latestVersion.grossProfitMarginPercent, 90);
 });
 
 test('creates a recipe and records each ingredient cost in its initial version', async (t) => {
@@ -65,7 +109,7 @@ test('creates a recipe and records each ingredient cost in its initial version',
     endSession() {}
   };
   const menuItem = { _id: 'menu-1', name: 'Test dish', price: 100 };
-  const ingredient = { _id: 'ingredient-1', name: 'Flour', avgCost: 2.5 };
+  const ingredient = { _id: 'ingredient-1', name: 'Flour', avgCost: 0, unitPrice: 2.5 };
   const unit = { _id: 'unit-1', abbreviation: 'KG' };
   const recipe = { _id: 'recipe-1' };
   const savedRecipe = { _id: recipe._id, menuItem };
