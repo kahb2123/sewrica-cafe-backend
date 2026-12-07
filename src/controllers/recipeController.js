@@ -13,27 +13,50 @@ const getAllRecipes = async (req, res) => {
     const filter = {};
     if (isActive !== undefined) filter.isActive = isActive === 'true';
     if (menuItem) filter.menuItem = menuItem;
-  const recipes = await Recipe.find(filter)
-    .populate('menuItem', 'name price category')
-    .populate('items.ingredient', 'name unit')
-    .populate('items.unit', 'abbreviation')
-    .sort({ menuItemName: 1 });
+    const recipes = await Recipe.find(filter)
+      .populate('menuItem', 'name price category')
+      .populate('items.ingredient', 'name unit avgCost')
+      .populate('items.unit', 'abbreviation')
+      .sort({ menuItemName: 1 });
 
-  // Attach the latest version (costing) to each recipe
-  const recipeIds = recipes.map((r) => r._id);
-  const latestVersions = await RecipeVersion.aggregate([
-    { $match: { recipe: { $in: recipeIds } } },
-    { $sort: { versionNumber: -1 } },
-    { $group: { _id: '$recipe', doc: { $first: '$$ROOT' } } }
-  ]);
-  const versionByRecipe = new Map(latestVersions.map((v) => [String(v._id), v.doc]));
-  const data = recipes.map((r) => {
-    const obj = r.toObject();
-    obj.latestVersion = versionByRecipe.get(String(r._id)) || null;
-    return obj;
-  });
-  res.json({ success: true, data });
-} catch (error) {
+    // Attach the latest version (costing) to each recipe
+    const recipeIds = recipes.map((r) => r._id);
+    const latestVersions = await RecipeVersion.aggregate([
+      { $match: { recipe: { $in: recipeIds } } },
+      { $sort: { versionNumber: -1 } },
+      { $group: { _id: '$recipe', doc: { $first: '$$ROOT' } } }
+    ]);
+    const versionByRecipe = new Map(latestVersions.map((v) => [String(v._id), v.doc]));
+
+    // Compute current costing from live ingredient prices so the table always reflects
+    // actual ingredient costs even when no version snapshot exists.
+    const data = recipes.map((r) => {
+      const obj = r.toObject();
+      const latest = versionByRecipe.get(String(r._id)) || null;
+      const sellingPrice = Number(obj.menuItemSellingPrice) || 0;
+      let totalRecipeCost = latest ? Number(latest.totalRecipeCost || 0) : 0;
+      if (!latest) {
+        totalRecipeCost = round2(
+          (obj.items || []).reduce((sum, item) => {
+            const unitCost = Number((item.ingredient && item.ingredient.avgCost) || 0);
+            return sum + round2(Number(item.quantity || 0) * unitCost);
+          }, 0)
+        );
+      }
+      const grossProfit = round2(sellingPrice - totalRecipeCost);
+      const foodCostPercent = sellingPrice > 0 ? round2((totalRecipeCost / sellingPrice) * 100) : 0;
+      const grossProfitMarginPercent = sellingPrice > 0 ? round2((grossProfit / sellingPrice) * 100) : 0;
+      obj.latestVersion = {
+        ...latest,
+        totalRecipeCost,
+        grossProfit,
+        foodCostPercent,
+        grossProfitMarginPercent
+      };
+      return obj;
+    });
+    res.json({ success: true, data });
+  } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to load recipes' });
   }
 };
