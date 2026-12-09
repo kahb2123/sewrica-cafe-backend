@@ -88,7 +88,7 @@ router.get('/report', requirePagePermission('adminIngredients', 'read'), async (
 router.post('/', requirePagePermission('adminIngredients', 'write'), async (req, res) => {
   try {
     const { name, unit, quantity = 0, unitPrice = 0, reorderLevel = 0 } = req.body;
-    const supplier = req.user.name || '';
+    const recordedByName = req.user.name || '';
     if (!name || !unit || !isNonNegativeNumber(quantity) || !isNonNegativeNumber(unitPrice) || !isNonNegativeNumber(reorderLevel)) {
       return res.status(400).json({ success: false, message: 'Name, unit, and valid stock and price values are required' });
     }
@@ -99,18 +99,25 @@ router.post('/', requirePagePermission('adminIngredients', 'write'), async (req,
       unitPrice: Number(unitPrice),
       avgCost: Number(unitPrice),
       reorderLevel: Number(reorderLevel),
-      supplier,
       purchases: Number(quantity) > 0 ? [{
         quantity: Number(quantity),
         unitCost: Number(unitPrice),
-        supplier,
+        supplier: recordedByName,
         purchasedBy: req.user._id
       }] : []
     });
     res.status(201).json({ success: true, data: ingredient });
   } catch (error) {
-    const status = error.code === 11000 ? 409 : 500;
-    res.status(status).json({ success: false, message: error.code === 11000 ? 'Ingredient already exists' : 'Failed to create ingredient' });
+    console.error('Create ingredient error:', error);
+    const status = error.code === 11000 ? 409 : ['ValidationError', 'CastError'].includes(error.name) ? 400 : 500;
+    res.status(status).json({
+      success: false,
+      message: error.code === 11000
+        ? 'Ingredient already exists'
+        : status === 400
+          ? 'Invalid ingredient data'
+          : 'Failed to create ingredient'
+    });
   }
 });
 
@@ -147,8 +154,7 @@ router.post('/withdrawals', requirePagePermission('adminIngredients', 'write'), 
     const ingredient = await Ingredient.findOneAndUpdate(
       { _id: ingredientId, isArchived: { $ne: true }, quantity: { $gte: quantity } },
       {
-        $inc: { quantity: -quantity },
-        $set: { supplier: req.user.name || '' }
+        $inc: { quantity: -quantity }
       },
       { new: true, runValidators: true }
     );
@@ -326,7 +332,6 @@ router.post('/:id/purchases', requirePagePermission('adminIngredients', 'write')
       {
         $inc: { quantity },
         $set: {
-          supplier: req.user.name || '',
           unitPrice: unitCost,
         },
         $push: { purchases: { quantity, unitCost, supplier: req.user.name || '', purchasedBy: req.user._id } }
